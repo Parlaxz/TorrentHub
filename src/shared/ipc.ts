@@ -104,7 +104,19 @@ export interface VikingRelayBridge {
   /** Client mode "friend" receiver: settings + local queue. */
   getDirectDownloadsState(): Promise<{
     settings: { autoAccept: boolean; qbitUrl: string; qbitKeySet: boolean; downloadDir: string | null }
-    queue: Array<{ id: string; source: string; sourceKind: string; state: string; error?: string | null }>
+    queue: Array<{
+      id: string
+      source: string
+      sourceKind: string
+      state: string
+      error?: string | null
+      progressPct?: number | null
+      dlSpeedBps?: number | null
+      status?: string | null
+      seeds?: number | null
+      peers?: number | null
+      etaSeconds?: number | null
+    }>
   }>
   setDirectDownloadSettings(patch: {
     autoAccept?: boolean
@@ -140,7 +152,19 @@ export interface IpcHandlers {
   [IpcChannels.openLogsFolder]: () => Promise<boolean>
   [IpcChannels.ddGetState]: () => Promise<{
     settings: { autoAccept: boolean; qbitUrl: string; qbitKeySet: boolean; downloadDir: string | null }
-    queue: Array<{ id: string; source: string; sourceKind: string; state: string; error?: string | null }>
+    queue: Array<{
+      id: string
+      source: string
+      sourceKind: string
+      state: string
+      error?: string | null
+      progressPct?: number | null
+      dlSpeedBps?: number | null
+      status?: string | null
+      seeds?: number | null
+      peers?: number | null
+      etaSeconds?: number | null
+    }>
   }>
   [IpcChannels.ddSetSettings]: (patch: {
     autoAccept?: boolean

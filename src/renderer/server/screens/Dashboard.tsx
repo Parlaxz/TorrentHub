@@ -44,6 +44,13 @@ export function Dashboard({ bridge }: { bridge: VikingRelayServerBridge }) {
     await refreshHistory();
   };
 
+  const deleteHistoryEntry = async (jobId: string, cleanup: boolean): Promise<void> => {
+    if (!bridge.deleteHistoryEntry) throw new Error("Delete is not available in this build.");
+    await bridge.deleteHistoryEntry(jobId, cleanup);
+    setArchivedEntries((list) => list.filter((e) => e.id !== jobId));
+    await refreshHistory();
+  };
+
   const rows = useMemo(() => (health ? readinessRows(health) : []), [health]);
   const offline = health ? isRadminOffline(health) : false;
   const activeJob = job && !TERMINAL_STATES.has(job.state) ? job : null;
@@ -149,6 +156,7 @@ export function Dashboard({ bridge }: { bridge: VikingRelayServerBridge }) {
               onCopy={bridge.copyText ? (t) => bridge.copyText!(t) : undefined}
               onOpen={bridge.openExternal ? (u) => bridge.openExternal!(u).then(() => undefined) : undefined}
               onArchive={archiveJob}
+              onDelete={bridge.deleteHistoryEntry ? deleteHistoryEntry : undefined}
             />
           ) : (
             <HistoryList
@@ -156,6 +164,7 @@ export function Dashboard({ bridge }: { bridge: VikingRelayServerBridge }) {
               onCopy={bridge.copyText ? (t) => bridge.copyText!(t) : undefined}
               onOpen={bridge.openExternal ? (u) => bridge.openExternal!(u).then(() => undefined) : undefined}
               onArchive={archiveJob}
+              onDelete={bridge.deleteHistoryEntry ? deleteHistoryEntry : undefined}
             />
           )}
         </div>

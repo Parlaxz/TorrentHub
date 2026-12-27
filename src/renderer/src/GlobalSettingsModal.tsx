@@ -14,6 +14,10 @@ interface DdQueueItem {
   error?: string | null
   progressPct?: number | null
   dlSpeedBps?: number | null
+  status?: string | null
+  seeds?: number | null
+  peers?: number | null
+  etaSeconds?: number | null
 }
 
 interface DdState {
@@ -21,14 +25,19 @@ interface DdState {
   queue: DdQueueItem[]
 }
 
-/** "42% • 1.2 MB/s" style; empty when no progress snapshot exists yet. */
+/** "downloading • 42% • 1.2 MB/s • Seeds 3" style; empty without telemetry. */
 function formatProgress(item: DdQueueItem): string {
-  if (item.progressPct == null || !Number.isFinite(item.progressPct)) return ''
-  const pct = `${Math.floor(Math.max(0, Math.min(100, item.progressPct)))}%`
-  const speed = typeof item.dlSpeedBps === 'number' && Number.isFinite(item.dlSpeedBps)
-    ? ` • ${formatSpeedShort(item.dlSpeedBps)}`
-    : ''
-  return ` — ${pct}${speed}`
+  const parts: string[] = []
+  if (item.status) parts.push(item.status)
+  if (item.progressPct != null && Number.isFinite(item.progressPct)) {
+    parts.push(`${Math.floor(Math.max(0, Math.min(100, item.progressPct)))}%`)
+  }
+  if (typeof item.dlSpeedBps === 'number' && Number.isFinite(item.dlSpeedBps)) {
+    parts.push(formatSpeedShort(item.dlSpeedBps))
+  }
+  if (item.seeds != null) parts.push(`Seeds ${item.seeds}`)
+  if (item.peers != null) parts.push(`Peers ${item.peers}`)
+  return parts.length > 0 ? ` — ${parts.join(' • ')}` : ''
 }
 
 function formatSpeedShort(bps: number): string {
@@ -145,6 +154,24 @@ export function GlobalSettingsModal({
       .catch(() => {})
     return () => {
       cancelled = true
+    }
+  }, [open, mode])
+
+  // Automatic received-list update while the settings modal is open.
+  useEffect(() => {
+    if (!open || mode !== 'client' || !window.vikingRelay?.getDirectDownloadsState) return
+    let cancelled = false
+    const timer = setInterval(() => {
+      void window.vikingRelay
+        .getDirectDownloadsState()
+        .then((s) => {
+          if (!cancelled) setDd(s)
+        })
+        .catch(() => {})
+    }, 2000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
     }
   }, [open, mode])
 

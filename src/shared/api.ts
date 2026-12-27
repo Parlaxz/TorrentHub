@@ -17,6 +17,7 @@ export const ApiRoutes = {
   cancelJob: (jobId: string): string => `/v1/jobs/${encodeURIComponent(jobId)}/cancel`,
   dismissJob: (jobId: string): string => `/v1/jobs/${encodeURIComponent(jobId)}/dismiss`,
   discardJob: (jobId: string): string => `/v1/jobs/${encodeURIComponent(jobId)}/discard`,
+  deleteJob: (jobId: string): string => `/v1/jobs/${encodeURIComponent(jobId)}/delete`,
   retryPackaging: (jobId: string): string =>
     `/v1/jobs/${encodeURIComponent(jobId)}/retry-packaging`,
   retryUpload: (jobId: string): string => `/v1/jobs/${encodeURIComponent(jobId)}/retry-upload`,
@@ -32,7 +33,13 @@ export const ApiRoutes = {
   directJobById: (id: string): string => `/v1/direct-jobs/${encodeURIComponent(id)}`,
   directJobDismiss: (id: string): string =>
     `/v1/direct-jobs/${encodeURIComponent(id)}/dismiss`,
+  directJobDelete: (id: string): string =>
+    `/v1/direct-jobs/${encodeURIComponent(id)}/delete`,
+  directJobDeletionAck: (id: string): string =>
+    `/v1/direct-jobs/${encodeURIComponent(id)}/deletion-ack`,
   directJobReport: (id: string): string => `/v1/direct-jobs/${encodeURIComponent(id)}/report`,
+  directJobReceived: (id: string): string =>
+    `/v1/direct-jobs/${encodeURIComponent(id)}/received`,
   directJobAction: (id: string, action: 'accept' | 'decline'): string =>
     `/v1/direct-jobs/${encodeURIComponent(id)}/${action}`
 } as const

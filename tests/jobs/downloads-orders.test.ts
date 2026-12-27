@@ -163,3 +163,148 @@ test("an order queues while its source download is still in progress", async () 
   assert.equal(h.viking.uploadCalls.length, 1);
   assert.equal(h.packaging.createZipCalls.length, 0, "single file uploads directly");
 });
+
+test("deleting an incomplete order releases its downloads and preserves unrelated ones", async () => {
+  const h = makeHarness({
+    metadata: fakeMetadata(1, 500),
+    telemetryScript: [{ downloadedBytes: 500, selectedComplete: true }],
+    packagingBehaviors: [
+      {
+        hangUntil: (signal: AbortSignal) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          }),
+      },
+    ],
+  });
+
+  const makeDownload = async (): Promise<JobRecord> => {
+    const draft = await h.engine.createIntake(MAGNET);
+    return h.engine.commitSelection(draft.id, [0], undefined, undefined, "download");
+  };
+  const first = await makeDownload();
+  const second = await makeDownload();
+  const unrelated = await makeDownload();
+  await h.engine.whenIdle();
+
+  const order = await h.engine.createOrder([first.id, second.id], null, {
+    deleteTorrent: true,
+    deleteFiles: true,
+    deleteZip: true,
+  });
+  await waitFor(async () =>
+    (await h.engine.getJob(order.id)).state === "packaging" ? true : null,
+  );
+  assert.equal((await h.engine.getJob(first.id)).orderedByJobId, order.id);
+  assert.equal((await h.engine.getJob(second.id)).orderedByJobId, order.id);
+  assert.equal((await h.engine.getJob(unrelated.id)).orderedByJobId ?? null, null);
+
+  const deletedBefore = h.torrent.deleteOwnedCalls.length;
+  await h.engine.dismiss(order.id);
+  await h.engine.whenIdle();
+
+  const orderAfter = await h.engine.getJob(order.id);
+  assert.equal(orderAfter.archived, true);
+  assert.equal(orderAfter.state, "cancelled");
+  assert.equal(orderAfter.result ?? null, null);
+
+  const firstAfter = await h.engine.getJob(first.id);
+  const secondAfter = await h.engine.getJob(second.id);
+  const unrelatedAfter = await h.engine.getJob(unrelated.id);
+  assert.equal(firstAfter.orderedByJobId ?? null, null);
+  assert.equal(secondAfter.orderedByJobId ?? null, null);
+  assert.equal(firstAfter.archived ?? false, false);
+  assert.equal(secondAfter.archived ?? false, false);
+  assert.equal(unrelatedAfter.orderedByJobId ?? null, null);
+  assert.equal(unrelatedAfter.state, "complete");
+  assert.equal(unrelatedAfter.archived ?? false, false);
+
+  // Deleting the unfinished order must not delete source files or unrelated data.
+  assert.equal(h.torrent.deleteOwnedCalls.length, deletedBefore);
+  assert.ok(!h.workspace.removed.includes(first.jobDir!));
+  assert.ok(!h.workspace.removed.includes(second.jobDir!));
+  assert.ok(!h.workspace.removed.includes(unrelated.jobDir!));
+});
+
+test("deleteHistoryEntry is dismiss-only when cleanup is off and removes torrent/files when on", async () => {
+  const h = makeHarness({
+    metadata: fakeMetadata(1, 500),
+    telemetryScript: [{ downloadedBytes: 500, selectedComplete: true }],
+  });
+
+  const makeDownload = async (): Promise<JobRecord> => {
+    const draft = await h.engine.createIntake(MAGNET);
+    return h.engine.commitSelection(draft.id, [0], undefined, undefined, "download");
+  };
+  const off = await makeDownload();
+  const on = await makeDownload();
+  await h.engine.whenIdle();
+
+  await h.engine.deleteHistoryEntry(off.id, false);
+  assert.equal((await h.engine.getJob(off.id)).historyDeleted, true);
+  assert.equal(h.torrent.deleteOwnedCalls.length, 0, "dismiss-only leaves qBittorrent alone");
+  assert.ok(!h.workspace.removed.includes(off.jobDir!), "dismiss-only leaves files on disk");
+
+  await h.engine.deleteHistoryEntry(on.id, true);
+  assert.equal((await h.engine.getJob(on.id)).historyDeleted, true);
+  assert.equal(h.torrent.deleteOwnedCalls.length, 1);
+  assert.equal(h.torrent.deleteOwnedCalls[0].deleteData, true);
+  assert.ok(h.workspace.removed.includes(on.jobDir!));
+  assert.ok(!h.workspace.removed.includes(off.jobDir!));
+
+  const draft = await h.engine.createIntake("magnet:?xt=urn:btih:abcdef");
+  await assert.rejects(() => h.engine.deleteHistoryEntry(draft.id, true), /terminal/);
+});
+
+test("discardDownload with cleanup off archives the row and leaves qBittorrent/files alone", async () => {
+  const h = makeHarness({
+    metadata: fakeMetadata(1, 500),
+    telemetryScript: [{ downloadedBytes: 500, selectedComplete: true }],
+  });
+  const draft = await h.engine.createIntake(MAGNET);
+  const record = await h.engine.commitSelection(draft.id, [0], undefined, undefined, "download");
+  await h.engine.whenIdle();
+
+  const hidden = await h.engine.discardDownload(record.id, false);
+  assert.equal(hidden.archived, true);
+  assert.equal(h.torrent.deleteOwnedCalls.length, 0);
+  assert.ok(!h.workspace.removed.includes(record.jobDir!));
+});
+
+test("deleting a completed bundle order with cleanup on removes source torrents and files", async () => {
+  const h = makeHarness({
+    metadata: fakeMetadata(1, 500),
+    telemetryScript: [{ downloadedBytes: 500, selectedComplete: true }],
+  });
+  const makeDownload = async (): Promise<JobRecord> => {
+    const draft = await h.engine.createIntake(MAGNET);
+    return h.engine.commitSelection(draft.id, [0], undefined, undefined, "download");
+  };
+  const first = await makeDownload();
+  const second = await makeDownload();
+  await h.engine.whenIdle();
+  const order = await h.engine.createOrder([first.id, second.id], null, {
+    deleteTorrent: false,
+    deleteFiles: false,
+    deleteZip: true,
+  });
+  await h.engine.whenIdle();
+  assert.equal((await h.engine.getJob(order.id)).state, "complete");
+  assert.equal(h.torrent.deleteOwnedCalls.length, 0, "order cleanup policy left sources parked");
+
+  await h.engine.deleteHistoryEntry(order.id, false);
+  assert.equal(h.torrent.deleteOwnedCalls.length, 0, "dismiss-only must not clean sources");
+  assert.ok(!h.workspace.removed.includes(first.jobDir!));
+  assert.ok(!h.workspace.removed.includes(second.jobDir!));
+  assert.equal((await h.engine.getJob(first.id)).orderedByJobId ?? null, null);
+  assert.equal((await h.engine.getJob(second.id)).orderedByJobId ?? null, null);
+
+  await h.engine.deleteHistoryEntry(order.id, true);
+  assert.equal(h.torrent.deleteOwnedCalls.length, 2);
+  assert.ok(h.torrent.deleteOwnedCalls.every((call) => call.deleteData));
+  assert.ok(h.workspace.removed.includes(order.jobDir!));
+  assert.ok(h.workspace.removed.includes(first.jobDir!));
+  assert.ok(h.workspace.removed.includes(second.jobDir!));
+  assert.equal((await h.engine.getJob(first.id)).historyDeleted, true);
+  assert.equal((await h.engine.getJob(second.id)).historyDeleted, true);
+});

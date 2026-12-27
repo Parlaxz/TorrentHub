@@ -393,6 +393,9 @@ export class ServerController implements VikingRelayServerBridge {
       targetName: string;
       fromName?: string;
       state: 'queued' | 'accepted' | 'declined';
+      receivedAt?: string | null;
+      progress?: import('./direct-job-store').DirectJobProgress | null;
+      selection?: number[] | null;
       createdAt: string;
     }>
   > {
@@ -400,7 +403,31 @@ export class ServerController implements VikingRelayServerBridge {
     const jobs = await this.#directJobs.listAll();
     // The Dashboard's "Sent" list is the server operator's own sends, never
     // client-to-client traffic.
-    return jobs.filter((job) => job.fromClientId === 'server');
+    return jobs
+      .filter((job) => job.fromClientId === 'server' && job.dismissedBySender !== true)
+      .map((job) => ({
+        id: job.id,
+        source: job.source,
+        sourceKind: job.sourceKind,
+        targetName: job.targetName,
+        fromName: job.fromName,
+        state: job.state,
+        receivedAt: job.receivedAt ?? null,
+        progress: job.progress ?? null,
+        selection: job.selection ?? null,
+        createdAt: job.createdAt,
+      }));
+  }
+
+  /** Server operator deletes/hides a sent link, optionally cleaning the receiver. */
+  async deleteDirectJob(
+    id: string,
+    cleanup: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!this.#directJobs) return { ok: false, error: 'direct jobs unavailable' };
+    const job = await this.#directJobs.deleteBySender(id, 'server', cleanup);
+    if (!job) return { ok: false, error: 'that sent link no longer exists' };
+    return { ok: true };
   }
 
   async revokePairedClient(clientId: string): Promise<{ removed: boolean }> {
@@ -418,6 +445,10 @@ export class ServerController implements VikingRelayServerBridge {
     return this.findActiveJob();
   }
 
+  async jobsForAlerts(): Promise<JobRecord[]> {
+    return this.#graph ? this.allJobs() : [];
+  }
+
   async getHistory(limit: number, archivedOnly = false): Promise<HistoryEntry[]> {
     const jobs = await this.allJobs();
     return jobs
@@ -427,12 +458,18 @@ export class ServerController implements VikingRelayServerBridge {
       // the Dashboard banner (dismissInterruptedJob persists dismissed=true,
       // but without this filter the banner could never clear).
       .filter((j) => j.dismissed !== true)
+      .filter((j) => j.historyDeleted !== true)
       .slice(0, Math.max(1, Math.min(500, limit)))
       .map(toHistoryEntry);
   }
 
   async setJobArchived(jobId: string, archived: boolean): Promise<void> {
     await this.ensureGraph().engine.setArchived(jobId, archived);
+  }
+
+  /** Removes a terminal history entry; cleanup=true also removes qBittorrent torrent + files. */
+  async deleteHistoryEntry(jobId: string, cleanup: boolean): Promise<void> {
+    await this.ensureGraph().engine.deleteHistoryEntry(jobId, cleanup);
   }
 
   async getArchivedHistory(limit: number): Promise<HistoryEntry[]> {

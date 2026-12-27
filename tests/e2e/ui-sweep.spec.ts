@@ -377,6 +377,12 @@ test('UISWEEP-014: an in-progress download can be queued into an order', async (
   await app.waitFor('order waiting for downloads', async () => {
     return (await app.page.getByText('Waiting for downloads').count()) > 0
   }, { timeoutMs: 30_000 })
+  await app.waitFor('ordered download stays visible until the order has a link', async () => {
+    return (await app.page.locator('[data-testid^="download-"]').count()) === 1
+  })
+  await app.waitFor('ordered download is marked In order', async () => {
+    return (await app.page.getByText('In order').count()) > 0
+  })
   await app.screenshot('client-order-waiting')
 
   // Dismissing releases the source; then delete the in-flight download.
@@ -386,8 +392,8 @@ test('UISWEEP-014: an in-progress download can be queued into an order', async (
     return (await app.page.locator('[data-testid^="order-"]').count()) === 0
   }, { timeoutMs: 20_000 })
   await app.page.locator('[data-testid^="download-"]').first().click()
-  app.page.once('dialog', (dialog) => void dialog.accept())
   await app.page.getByTestId('delete-downloads').click()
+  await app.page.getByTestId('confirm-delete-download').click()
   await app.waitFor('download row removed', async () => {
     return (await app.page.locator('[data-testid^="download-"]').count()) === 0
   }, { timeoutMs: 30_000 })

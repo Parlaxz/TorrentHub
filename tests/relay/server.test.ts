@@ -224,6 +224,23 @@ test("routes delegate to the injected job service", async () => {
   });
   assert.equal(recheck.statusCode, 200);
 
+  const deleted = await app.inject({
+    method: "POST",
+    url: `/v1/jobs/${job.id}/delete`,
+    headers: token,
+    payload: { cleanup: false },
+  });
+  assert.equal(deleted.statusCode, 200);
+  assert.equal(deleted.json().historyDeleted, true);
+
+  const badDelete = await app.inject({
+    method: "POST",
+    url: `/v1/jobs/${job.id}/delete`,
+    headers: token,
+    payload: { cleanup: "yes" },
+  });
+  assert.equal(badDelete.statusCode, 400);
+
   const history = await app.inject({
     method: "GET",
     url: "/v1/history?limit=5",
@@ -244,6 +261,7 @@ test("routes delegate to the injected job service", async () => {
     "retryPackaging",
     "retryUpload",
     "recheckStorage",
+    "deleteJob",
   ]) {
     assert.ok(methods.includes(expected), `missing delegation to ${expected}`);
   }

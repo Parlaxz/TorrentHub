@@ -65,7 +65,8 @@ export interface JobService {
   getJob(jobId: string, clientId?: string | null): Promise<JobRecord | null>;
   cancelJob(jobId: string, clientId?: string | null): Promise<JobRecord>;
   dismissJob(jobId: string, clientId?: string | null): Promise<JobRecord>;
-  discardDownload(jobId: string, clientId?: string | null): Promise<JobRecord>;
+  discardDownload(jobId: string, clientId?: string | null, cleanup?: boolean): Promise<JobRecord>;
+  deleteJob(jobId: string, clientId?: string | null, cleanup?: boolean): Promise<JobRecord>;
   retryPackaging(jobId: string, clientId?: string | null): Promise<JobRecord>;
   retryUpload(jobId: string, clientId?: string | null): Promise<JobRecord>;
   recheckStorage(jobId: string, clientId?: string | null): Promise<JobRecord>;

@@ -16,6 +16,11 @@ export interface DirectJobProgress {
   dlSpeedBps: number | null;
   downloadedBytes: number | null;
   totalBytes: number | null;
+  /** Receiver-reported semantic status, e.g. "downloading" or "waiting_for_peers". */
+  status: string | null;
+  seeds: number | null;
+  peers: number | null;
+  etaSeconds: number | null;
   updatedAt: string;
 }
 
@@ -33,6 +38,12 @@ export interface DirectJob {
   state: DirectJobState;
   /** Sender hid this row from their own "Sent to friends" list. */
   dismissedBySender?: boolean;
+  /** Sender requested the receiver remove its torrent/files for this link. */
+  deleteRequested?: boolean;
+  /** Receiver confirmed the requested local cleanup finished. */
+  deleteCompletedAt?: string | null;
+  /** First recipient acknowledgment (receipt); only the target client can set it. */
+  receivedAt?: string | null;
   /** Receiver-reported download progress; null until the first report lands. */
   progress?: DirectJobProgress | null;
   createdAt: string;
@@ -122,8 +133,71 @@ export class DirectJobStore {
     return job;
   }
 
+  /**
+   * Sender deletes a sent link from their own list. Only the original sender
+   * may act. cleanup=true also asks the receiver to remove its torrent/files.
+   */
+  async deleteBySender(
+    id: string,
+    clientId: string,
+    cleanup: boolean,
+  ): Promise<DirectJob | null> {
+    const jobs = await this.load();
+    const job = jobs.find((j) => j.id === id);
+    if (!job || job.fromClientId !== clientId) return null;
+    job.dismissedBySender = true;
+    if (cleanup) {
+      job.deleteRequested = true;
+      // Never hand a deleted queued link to the receiver later.
+      if (job.state === 'queued') job.state = 'declined';
+    }
+    job.updatedAt = new Date().toISOString();
+    await this.save(jobs);
+    return job;
+  }
+
+  /** Pending cleanup requests for the target receiver only. */
+  async deletionsFor(clientId: string): Promise<string[]> {
+    return (await this.load())
+      .filter(
+        (j) =>
+          j.targetClientId === clientId &&
+          j.deleteRequested === true &&
+          !j.deleteCompletedAt,
+      )
+      .map((j) => j.id);
+  }
+
+  /** Receiver confirms local cleanup. Only the target client may ack. */
+  async ackDeletion(id: string, receiverClientId: string): Promise<DirectJob | null> {
+    const jobs = await this.load();
+    const job = jobs.find((j) => j.id === id);
+    if (!job || job.targetClientId !== receiverClientId) return null;
+    job.deleteRequested = false;
+    job.deleteCompletedAt = new Date().toISOString();
+    job.updatedAt = job.deleteCompletedAt;
+    await this.save(jobs);
+    return job;
+  }
+
   async getById(id: string): Promise<DirectJob | null> {
     return (await this.load()).find((j) => j.id === id) ?? null;
+  }
+
+  /**
+   * Records the recipient's delivery acknowledgment. Only the target client
+   * may ack; idempotent so retries keep the first receipt timestamp.
+   */
+  async markReceived(id: string, receiverClientId: string): Promise<DirectJob | null> {
+    const jobs = await this.load();
+    const job = jobs.find((j) => j.id === id);
+    if (!job || job.targetClientId !== receiverClientId) return null;
+    if (!job.receivedAt) {
+      job.receivedAt = new Date().toISOString();
+      job.updatedAt = job.receivedAt;
+      await this.save(jobs);
+    }
+    return job;
   }
 
   async setState(id: string, state: Exclude<DirectJobState, 'queued'>): Promise<DirectJob | null> {
@@ -147,11 +221,15 @@ export class DirectJobStore {
     report: {
       progressPct?: number | null;
       dlSpeedBps?: number | null;
-      downloadedBytes?: number | null;
-      totalBytes?: number | null;
-    },
-    reporterClientId: string,
-  ): Promise<DirectJob | null> {
+        downloadedBytes?: number | null;
+        totalBytes?: number | null;
+        status?: string | null;
+        seeds?: number | null;
+        peers?: number | null;
+        etaSeconds?: number | null;
+      },
+      reporterClientId: string,
+    ): Promise<DirectJob | null> {
     const jobs = await this.load();
     const job = jobs.find((j) => j.id === id);
     if (!job || job.targetClientId !== reporterClientId) return null;
@@ -160,11 +238,21 @@ export class DirectJobStore {
       dlSpeedBps: clampNonNegativeInt(report.dlSpeedBps),
       downloadedBytes: clampNonNegativeInt(report.downloadedBytes),
       totalBytes: clampNonNegativeInt(report.totalBytes),
+      status: clampStatus(report.status),
+      seeds: clampNonNegativeInt(report.seeds),
+      peers: clampNonNegativeInt(report.peers),
+      etaSeconds: clampNonNegativeInt(report.etaSeconds),
       updatedAt: new Date().toISOString(),
     };
     await this.save(jobs);
     return job;
   }
+}
+
+function clampStatus(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const clean = value.trim().toLowerCase();
+  return clean.length > 0 && clean.length <= 32 ? clean : null;
 }
 
 function clampPct(value: number | null | undefined): number | null {

@@ -120,6 +120,12 @@ export class FakeJobService implements JobService {
     });
   }
 
+  deleteJob(id: string) {
+    return this.action("deleteJob", id, (rec) => {
+      rec.historyDeleted = true;
+    });
+  }
+
   async listJobs() {
     this.calls.push({ method: "listJobs", args: null });
     return [...this.jobs.values()];

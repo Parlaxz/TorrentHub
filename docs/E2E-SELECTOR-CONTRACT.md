@@ -15,13 +15,20 @@ No decorative testids. Every mapping below is product-semantic.
 | `add-friend`, `add-friend-confirm`, `friend-<clientId>` | client friends (Send to Friend modal) |
 | `friend-rename-<clientId>`, `friend-rename-panel`, `friend-rename-input-<clientId>`, `friend-rename-save-<clientId>` | friend nickname editing |
 | `torrent-paste` | paste clipboard into the Home link input |
+| `quick-add-downloads` | Home quick add: fetch metadata + add all files to downloads list (no selection) |
+| `quick-send-panel`, `friend-link-input`, `friend-paste`, `quick-send-message` | Home quick send to friend (outside selection) |
 | `send-to-friend-open`, `send-to-friend`, `no-friends` | selection page → Send to Friend modal |
 | `add-to-order`, `confirm-commit` | order confirm modal |
 | `add-to-downloads` | starts a download immediately (no modal) |
-| `delete-downloads`, `order-selected` | downloads-list bulk actions |
+| `delete-downloads`, `delete-download-cleanup`, `confirm-delete-download`, `order-selected` | downloads-list delete confirmation + bulk actions |
 | `download-<jobId>`, `friend-download-<directJobId>`, `order-<jobId>` | Home list rows |
+| `delete-friend-download-<directJobId>`, `delete-friend-cleanup`, `confirm-delete-friend` | sender deletes one sent-to-friend link |
+| `friend-received-<directJobId>` | sender delivery receipt indicator |
+| `delete-order-link-<jobId>`, `delete-order-link-cleanup`, `confirm-delete-order-link` | client deletes a finished order link |
 | `dismiss-friend-download-<directJobId>` | sender hides one sent-to-friend row |
 | `dismiss-order-<jobId>`, `confirm-order`, `order-cleanup-*` | orders list + combined-order modal |
+| `delete-sent-<id>`, `delete-sent-cleanup`, `confirm-delete-sent`, `sent-received-<id>` | server sent-to-friend links |
+| `delete-history-<id>`, `delete-history-cleanup`, `confirm-delete-history` | server history delete confirmation |
 | `pair-client`, `send-to-friend`, `open-settings`, `exit-button`, `exit-cancel`, `exit-confirm` | server dashboard |
 | `pairing-regenerate` | pairing modal |
 | `send-direct` | SendDirectModal send |

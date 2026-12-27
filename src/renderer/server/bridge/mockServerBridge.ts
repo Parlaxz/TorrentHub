@@ -271,6 +271,10 @@ export class MockServerBridge implements VikingRelayServerBridge {
     return [];
   }
 
+  async deleteDirectJob(_id: string, _cleanup: boolean): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+
   async resetProfile(): Promise<{ ok: boolean }> {
     return { ok: true };
   }
@@ -290,6 +294,10 @@ export class MockServerBridge implements VikingRelayServerBridge {
   }
 
   async setJobArchived(_jobId: string, _archived: boolean): Promise<void> {}
+
+  async deleteHistoryEntry(jobId: string, _cleanup: boolean): Promise<void> {
+    this.history = this.history.filter((h) => h.id !== jobId);
+  }
 
   async copyText(text: string): Promise<boolean> {
     return text.length > 0;

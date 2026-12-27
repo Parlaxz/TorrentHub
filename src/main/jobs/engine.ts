@@ -72,6 +72,7 @@ export class JobEngine {
   /** Cancels the bounded metadata wait for a draft. */
   readonly #metadataAborts = new Map<string, AbortController>();
   #checkingPendingOrders = false;
+  readonly #discardingArtifacts = new Set<string>();
 
   constructor(deps: JobEngineDeps, config: JobEngineConfig) {
     this.#deps = deps;
@@ -519,35 +520,40 @@ export class JobEngine {
     }
   }
 
-  /** Hide an order from the list; an active order is stopped first. */
+  /** Delete/dismiss an order; an active order is stopped first. */
   async dismiss(jobId: string): Promise<JobRecord> {
     const record = await this.#require(jobId);
     if (!isTerminalJobState(record.state)) {
       await this.cancel(jobId);
     }
-    // A completed order consumed its sources; only an unfinished one gives them back.
-    if (!record.result) await this.#releaseBundleSources(record);
+    const latest = await this.#require(jobId);
     const live = this.#activePipeline;
-    if (live && live.record.id === jobId) {
-      live.record.archived = true;
-      return live.record;
-    }
-    record.archived = true;
-    await this.#save(record);
-    return record;
+    const liveRecord = live && live.record.id === jobId ? live.record : null;
+    // A completed order consumed its sources; only an unfinished one gives them back.
+    if (!latest.result?.url) await this.#releaseBundleSources(latest);
+    latest.archived = true;
+    if (liveRecord) liveRecord.archived = true;
+    await this.#save(latest);
+    return latest;
   }
 
   /**
-   * Delete a parked download from the downloads list. Active jobs are
-   * cancelled with data cleanup; terminal jobs discard their artifacts.
+   * Delete a parked download from the downloads list. cleanup=true removes the
+   * owned torrent + files (active jobs cancel first); cleanup=false archives
+   * the row only, leaving qBittorrent and local files untouched.
    */
-  async discardDownload(jobId: string): Promise<JobRecord> {
+  async discardDownload(jobId: string, cleanup = true): Promise<JobRecord> {
     const record = await this.#require(jobId);
     if (record.goal !== "download") {
       throw new InvalidTransitionError("only downloads-list jobs can be discarded");
     }
     if (record.orderedByJobId) {
       throw new InvalidTransitionError("this download is already in an order");
+    }
+    if (!cleanup) {
+      record.archived = true;
+      await this.#save(record);
+      return record;
     }
     if (!isTerminalJobState(record.state)) {
       await this.cancel(jobId, { cleanup: true });
@@ -581,31 +587,75 @@ export class JobEngine {
 
   /**
    * Explicit user-requested cleanup for terminal jobs: guarded-delete the
-   * owned torrent + data (when its id is known) and remove local job files.
+   * owned torrent + data (when its id is known), remove local job files, and
+   * apply the same cleanup to bundle source downloads.
    */
   async discardArtifacts(jobId: string): Promise<void> {
+    if (this.#discardingArtifacts.has(jobId)) return;
+    this.#discardingArtifacts.add(jobId);
+    try {
+      const record = await this.#require(jobId);
+      if (!isTerminalJobState(record.state)) {
+        throw new InvalidTransitionError("can only discard artifacts of terminal jobs");
+      }
+      if (!record.result?.url) await this.#releaseBundleSources(record);
+      if (record.torrentId) {
+        try {
+          await this.#deps.torrent.deleteOwned(
+            {
+              torrentId: record.torrentId,
+              jobId: record.id,
+              infoHash: record.torrentId,
+              savePathPrefix: record.downloadDir ?? undefined,
+            },
+            true,
+          );
+        } catch {
+          /* guarded adapter may refuse unknown/unowned torrents — best effort */
+        }
+      }
+      if (record.jobDir) {
+        await this.#deps.workspace.removePath(record.jobDir);
+      }
+      for (const sourceId of record.bundleJobIds ?? []) {
+        if (sourceId === record.id) continue;
+        try {
+          await this.discardArtifacts(sourceId);
+        } catch {
+          /* evicted or nonterminal source: leave it untouched */
+        }
+      }
+    } finally {
+      this.#discardingArtifacts.delete(jobId);
+    }
+  }
+
+  /**
+   * Remove a terminal job from the server history. cleanup=true applies the
+   * guarded torrent/data cleanup first; false hides the row only.
+   */
+  async deleteHistoryEntry(jobId: string, cleanup: boolean): Promise<JobRecord> {
     const record = await this.#require(jobId);
     if (!isTerminalJobState(record.state)) {
-      throw new InvalidTransitionError("can only discard artifacts of terminal jobs");
+      throw new InvalidTransitionError("only terminal jobs can be deleted from history");
     }
-    if (record.torrentId) {
-      try {
-        await this.#deps.torrent.deleteOwned(
-          {
-            torrentId: record.torrentId,
-            jobId: record.id,
-            infoHash: record.torrentId,
-            savePathPrefix: record.downloadDir ?? undefined,
-          },
-          true,
-        );
-      } catch {
-        /* guarded adapter may refuse unknown/unowned torrents — best effort */
+    if (cleanup) await this.discardArtifacts(jobId);
+    const latest = await this.#require(jobId);
+    for (const sourceId of latest.bundleJobIds ?? []) {
+      if (sourceId === latest.id) continue;
+      const source = await this.#deps.repository.get(sourceId).catch(() => null);
+      if (!source) continue;
+      if (cleanup && isTerminalJobState(source.state)) {
+        source.historyDeleted = true;
+        source.archived = true;
+      } else {
+        source.orderedByJobId = null;
       }
+      await this.#save(source);
     }
-    if (record.jobDir) {
-      await this.#deps.workspace.removePath(record.jobDir);
-    }
+    latest.historyDeleted = true;
+    await this.#save(latest);
+    return latest;
   }
 
   // ------------------------------------------------------------ queries

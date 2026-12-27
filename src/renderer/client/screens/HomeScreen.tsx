@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { JobDetail } from "../components/JobDetail";
 import { ProgressBar } from "../components/ProgressBar";
+import { QuickSendPanel } from "../components/QuickActions";
 import { StorageCheck } from "../components/StorageCheck";
 import {
   Badge,
@@ -18,19 +19,10 @@ import type {
   VikingBridge,
 } from "../lib/bridge";
 import { formatBytes, formatEta, formatPercent, formatSpeed } from "../lib/format";
+import { quickAddToDownloads, validateIntakeInput } from "../lib/intake";
 import { isTerminalJobState, type JobSnapshot } from "../types";
 
-const MAGNET_RE = /^magnet:\?xt=urn:btih:[a-z0-9]{32,}/i;
-const URL_RE = /^https?:\/\/\S+$/i;
-
-export function validateIntakeInput(raw: string): string | null {
-  const v = raw.trim();
-  if (!v) return "Paste a magnet link or a torrent URL.";
-  if (MAGNET_RE.test(v)) return null;
-  if (/^magnet:/i.test(v)) return "That magnet link is missing its info hash (xt=urn:btih:…).";
-  if (URL_RE.test(v)) return null;
-  return "Enter a magnet URI or an HTTP(S) URL pointing to a .torrent file.";
-}
+export { validateIntakeInput } from "../lib/intake";
 
 /** Screen 2 — add a link, see downloads, see orders. */
 export function HomeScreen({
@@ -49,6 +41,7 @@ export function HomeScreen({
   const [value, setValue] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [pasteBusy, setPasteBusy] = useState(false);
+  const [quickAddBusy, setQuickAddBusy] = useState(false);
 
   const [jobs, setJobs] = useState<JobSnapshot[] | null>(null);
   const [sent, setSent] = useState<SentDirectJobStatus[] | null>(null);
@@ -57,6 +50,17 @@ export function HomeScreen({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [orderIds, setOrderIds] = useState<string[] | null>(null);
+  const [friendDelete, setFriendDelete] = useState<SentDirectJobStatus | null>(null);
+  const [friendDeleteCleanup, setFriendDeleteCleanup] = useState(true);
+  const [friendDeleteBusy, setFriendDeleteBusy] = useState(false);
+  const [downloadDeleteTargets, setDownloadDeleteTargets] = useState<JobSnapshot[] | null>(
+    null,
+  );
+  const [downloadDeleteCleanup, setDownloadDeleteCleanup] = useState(true);
+  const [downloadDeleteBusy, setDownloadDeleteBusy] = useState(false);
+  const [orderDelete, setOrderDelete] = useState<JobSnapshot | null>(null);
+  const [orderDeleteCleanup, setOrderDeleteCleanup] = useState(true);
+  const [orderDeleteBusy, setOrderDeleteBusy] = useState(false);
 
   const state = connection?.state ?? "offline";
 
@@ -90,17 +94,27 @@ export function HomeScreen({
     };
   }, [bridge, state, reload]);
 
+  const jobsById = useMemo(
+    () => new Map((jobs ?? []).map((job) => [job.id, job])),
+    [jobs],
+  );
+
   const downloads = useMemo(
     () =>
-      (jobs ?? []).filter(
-        (job) =>
-          job.goal === "download" &&
-          !job.archived &&
-          !job.orderedByJobId &&
-          job.state !== "reading_metadata" &&
-          job.state !== "awaiting_selection",
-      ),
-    [jobs],
+      (jobs ?? []).filter((job) => {
+        if (
+          job.goal !== "download" ||
+          job.archived ||
+          job.state === "reading_metadata" ||
+          job.state === "awaiting_selection"
+        ) {
+          return false;
+        }
+        if (!job.orderedByJobId) return true;
+        // Keep ordered downloads visible until their order has a finished link.
+        return !jobsById.get(job.orderedByJobId)?.result?.url;
+      }),
+    [jobs, jobsById],
   );
 
   const orders = useMemo(
@@ -123,15 +137,17 @@ export function HomeScreen({
           // Defensive: only rows this client sent, even if an old server
           // returns a wider list.
           (!connection?.clientId || item.fromClientId === connection.clientId) &&
-          (item.state === "queued" ||
-            (item.state === "accepted" && (item.progress?.progressPct ?? 0) < 100)),
+          (item.state === "queued" || item.state === "accepted"),
       ),
     [sent, connection?.clientId],
   );
 
-  const selectedJobs = downloads.filter((job) => selected.has(job.id));
+  const selectedJobs = downloads.filter(
+    (job) => selected.has(job.id) && !job.orderedByJobId,
+  );
   const orderable = (job: JobSnapshot): boolean =>
-    job.state === "queued" || job.state === "downloading" || job.state === "complete";
+    !job.orderedByJobId &&
+    (job.state === "queued" || job.state === "downloading" || job.state === "complete");
   const canOrder = selectedJobs.length > 0 && selectedJobs.every(orderable);
   const orderHasIncomplete = selectedJobs.some((job) => job.state !== "complete");
 
@@ -155,6 +171,7 @@ export function HomeScreen({
 
   const submit = (e: FormEvent): void => {
     e.preventDefault();
+    if (quickAddBusy) return;
     const invalid = validateIntakeInput(value);
     if (invalid) {
       setLocalError(invalid);
@@ -162,6 +179,26 @@ export function HomeScreen({
     }
     setLocalError(null);
     onSubmit(value.trim());
+  };
+
+  const quickAdd = async (): Promise<void> => {
+    if (!bridge || quickAddBusy) return;
+    const invalid = validateIntakeInput(value);
+    if (invalid) {
+      setLocalError(invalid);
+      return;
+    }
+    setLocalError(null);
+    setQuickAddBusy(true);
+    try {
+      await quickAddToDownloads(bridge, value);
+      setValue("");
+      await reload();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Could not add this download.");
+    } finally {
+      setQuickAddBusy(false);
+    }
   };
 
   const pasteClipboard = async (): Promise<void> => {
@@ -180,34 +217,47 @@ export function HomeScreen({
     }
   };
 
-  const deleteSelected = async (): Promise<void> => {
-    if (!bridge || selectedJobs.length === 0) return;
-    if (
-      !window.confirm(
-        `Delete ${selectedJobs.length} download${selectedJobs.length === 1 ? "" : "s"} and their files from the server?`,
-      )
-    ) {
-      return;
-    }
+  const openDownloadDelete = (targets: JobSnapshot[]): void => {
+    if (targets.length === 0) return;
+    setDownloadDeleteCleanup(true);
     setActionError(null);
-    for (const job of selectedJobs) {
-      try {
-        await bridge.discardJob(job.id);
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : "Could not delete that download.");
-        break;
+    setDownloadDeleteTargets(targets);
+  };
+
+  const confirmDownloadDelete = async (): Promise<void> => {
+    if (!bridge || !downloadDeleteTargets || downloadDeleteTargets.length === 0) return;
+    setActionError(null);
+    setDownloadDeleteBusy(true);
+    let failed = false;
+    try {
+      for (const job of downloadDeleteTargets) {
+        try {
+          await bridge.discardJob(job.id, downloadDeleteCleanup);
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : "Could not delete that download.");
+          failed = true;
+          break;
+        }
       }
+    } finally {
+      setDownloadDeleteBusy(false);
     }
+    if (!failed) setDownloadDeleteTargets(null);
     setSelected(new Set());
     await reload();
   };
 
   const dismissOrder = async (job: JobSnapshot): Promise<void> => {
     if (!bridge) return;
+    const hasLink = Boolean(job.result?.url);
     const active = !isTerminalJobState(job.state);
     if (
       !window.confirm(
-        active ? "Stop this order?" : "Remove this order from the list?",
+        hasLink
+          ? "Remove this order from the list?"
+          : active
+            ? "Delete this unfinished order? Its downloads return to the Downloads list."
+            : "Delete this order? Its downloads return to the Downloads list.",
       )
     ) {
       return;
@@ -217,7 +267,7 @@ export function HomeScreen({
       await bridge.dismissJob(job.id);
       await reload();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not dismiss that order.");
+      setActionError(err instanceof Error ? err.message : "Could not delete that order.");
     }
   };
 
@@ -229,6 +279,47 @@ export function HomeScreen({
       await reload();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not dismiss that link.");
+    }
+  };
+
+  const openOrderDelete = (job: JobSnapshot): void => {
+    setOrderDeleteCleanup(true);
+    setActionError(null);
+    setOrderDelete(job);
+  };
+
+  const confirmOrderDelete = async (): Promise<void> => {
+    if (!bridge || !orderDelete) return;
+    setActionError(null);
+    setOrderDeleteBusy(true);
+    try {
+      await bridge.deleteJob(orderDelete.id, orderDeleteCleanup);
+      setOrderDelete(null);
+      await reload();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not delete that download link.");
+    } finally {
+      setOrderDeleteBusy(false);
+    }
+  };
+
+  const confirmFriendDelete = async (): Promise<void> => {
+    if (!bridge || !friendDelete) return;
+    const id = friendDelete.id;
+    setActionError(null);
+    setFriendDeleteBusy(true);
+    try {
+      if (bridge.deleteSentDirectJob) {
+        await bridge.deleteSentDirectJob(id, friendDeleteCleanup);
+      } else {
+        await bridge.dismissDirectJob(id);
+      }
+      setFriendDelete(null);
+      await reload();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not delete that link.");
+    } finally {
+      setFriendDeleteBusy(false);
     }
   };
 
@@ -254,7 +345,7 @@ export function HomeScreen({
               aria-invalid={Boolean(localError) || undefined}
               spellCheck={false}
               autoComplete="off"
-              disabled={busy || state !== "connected"}
+              disabled={busy || quickAddBusy || state !== "connected"}
               className={`min-w-0 flex-1 rounded-md border bg-white px-3 py-2 font-mono text-[13px] text-zinc-900 placeholder:text-zinc-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/60 disabled:opacity-60 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-600 ${
                 localError || error
                   ? "border-red-500 focus:ring-red-500/60"
@@ -264,7 +355,7 @@ export function HomeScreen({
             <Button
               variant="ghost"
               onClick={() => void pasteClipboard()}
-              disabled={pasteBusy || state !== "connected"}
+              disabled={pasteBusy || busy || quickAddBusy || state !== "connected"}
               data-testid="torrent-paste"
               title="Paste from clipboard"
             >
@@ -272,16 +363,35 @@ export function HomeScreen({
             </Button>
           </div>
           <ErrorText>{localError ?? error}</ErrorText>
-          <div className="mt-4 flex items-center justify-between">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-zinc-400 dark:text-zinc-600">
               Magnet URI or HTTP(S) .torrent URL
             </p>
-            <Button type="submit" disabled={busy || state !== "connected"}>
-              Continue
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void quickAdd()}
+                disabled={busy || quickAddBusy || state !== "connected" || !value.trim()}
+                title="Fetch metadata and add every file to the downloads list"
+                data-testid="quick-add-downloads"
+              >
+                {quickAddBusy ? <Spinner /> : null}
+                {quickAddBusy ? "Adding…" : "Quick Add to Downloads"}
+              </Button>
+              <Button type="submit" disabled={busy || quickAddBusy || state !== "connected"}>
+                Continue
+              </Button>
+            </div>
           </div>
         </form>
       </Panel>
+
+      <QuickSendPanel
+        bridge={bridge}
+        connected={state === "connected"}
+        onSent={() => void reload()}
+      />
 
       <Panel className="mt-4">
         <SectionTitle
@@ -318,6 +428,7 @@ export function HomeScreen({
                 onToggle={() => toggleSelected(job.id)}
                 expanded={expanded.has(job.id)}
                 onExpand={() => toggleExpanded(job.id)}
+                onDelete={job.orderedByJobId ? undefined : () => openDownloadDelete([job])}
                 bridge={bridge}
               />
             ))}
@@ -334,6 +445,10 @@ export function HomeScreen({
                 key={item.id}
                 item={item}
                 onDismiss={() => void dismissFriendDownload(item.id)}
+                onDelete={() => {
+                  setFriendDeleteCleanup(true);
+                  setFriendDelete(item);
+                }}
               />
             ))}
           </div>
@@ -341,7 +456,11 @@ export function HomeScreen({
 
         {selectedJobs.length > 0 ? (
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
-            <Button variant="danger" onClick={() => void deleteSelected()} data-testid="delete-downloads">
+            <Button
+              variant="danger"
+              onClick={() => openDownloadDelete(selectedJobs)}
+              data-testid="delete-downloads"
+            >
               Delete
             </Button>
             <Button
@@ -380,6 +499,7 @@ export function HomeScreen({
                 onExpand={() => toggleExpanded(job.id)}
                 bridge={bridge}
                 onDismiss={() => void dismissOrder(job)}
+                onDeleteLink={() => openOrderDelete(job)}
                 onCopy={copy}
                 onOpen={open}
               />
@@ -400,6 +520,163 @@ export function HomeScreen({
           void reload();
         }}
       />
+
+      <Modal
+        open={orderDelete !== null}
+        onClose={() => {
+          if (!orderDeleteBusy) setOrderDelete(null);
+        }}
+        title="Delete download link"
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+            Delete the download link for{" "}
+            <span className="font-semibold">
+              {orderDelete?.metadata?.name ?? orderDelete?.source.value}
+            </span>
+            ?
+          </p>
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={orderDeleteCleanup}
+              onChange={(e) => setOrderDeleteCleanup(e.target.checked)}
+              className="mt-0.5 h-4 w-4"
+              data-testid="delete-order-link-cleanup"
+            />
+            <span>
+              Remove from qBittorrent and delete downloaded local files
+              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                Off: hide this order only — the server&apos;s torrents, files, and downloads
+                stay.
+              </span>
+            </span>
+          </label>
+          <ErrorText>{actionError}</ErrorText>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setOrderDelete(null)}
+              disabled={orderDeleteBusy}
+              data-testid="cancel-delete-order-link"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void confirmOrderDelete()}
+              disabled={orderDeleteBusy}
+              data-testid="confirm-delete-order-link"
+            >
+              {orderDeleteBusy ? <Spinner /> : null}
+              Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={friendDelete !== null}
+        onClose={() => {
+          if (!friendDeleteBusy) setFriendDelete(null);
+        }}
+        title="Delete sent link"
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+            Delete the link sent to <span className="font-semibold">{friendDelete?.targetName}</span>?
+          </p>
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={friendDeleteCleanup}
+              onChange={(e) => setFriendDeleteCleanup(e.target.checked)}
+              className="mt-0.5 h-4 w-4"
+              data-testid="delete-friend-cleanup"
+            />
+            <span>
+              Remove from qBittorrent and delete downloaded local files
+              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                Off: hide this link from your list only — the friend&apos;s download and files stay.
+              </span>
+            </span>
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setFriendDelete(null)}
+              disabled={friendDeleteBusy}
+              data-testid="cancel-delete-friend"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void confirmFriendDelete()}
+              disabled={friendDeleteBusy}
+              data-testid="confirm-delete-friend"
+            >
+              {friendDeleteBusy ? <Spinner /> : null}
+              Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={downloadDeleteTargets !== null}
+        onClose={() => {
+          if (!downloadDeleteBusy) setDownloadDeleteTargets(null);
+        }}
+        title="Delete download"
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+            Delete{" "}
+            <span className="font-semibold">
+              {downloadDeleteTargets && downloadDeleteTargets.length === 1
+                ? (downloadDeleteTargets[0].metadata?.name ?? downloadDeleteTargets[0].source.value)
+                : `${downloadDeleteTargets?.length ?? 0} downloads`}
+            </span>{" "}
+            from the server?
+          </p>
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={downloadDeleteCleanup}
+              onChange={(e) => setDownloadDeleteCleanup(e.target.checked)}
+              className="mt-0.5 h-4 w-4"
+              data-testid="delete-download-cleanup"
+            />
+            <span>
+              Remove from qBittorrent and delete downloaded local files
+              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                Off: hide from this list only — the server&apos;s torrent and downloaded files
+                stay.
+              </span>
+            </span>
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setDownloadDeleteTargets(null)}
+              disabled={downloadDeleteBusy}
+              data-testid="cancel-delete-download"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void confirmDownloadDelete()}
+              disabled={downloadDeleteBusy}
+              data-testid="confirm-delete-download"
+            >
+              {downloadDeleteBusy ? <Spinner /> : null}
+              Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -418,7 +695,11 @@ function stateLabel(job: JobSnapshot): string {
     case "finalizing":
       return "Finalizing";
     case "complete":
-      return job.goal === "download" ? "Downloaded — waiting for order" : "Complete";
+      return job.goal === "download"
+        ? job.orderedByJobId
+          ? "In order"
+          : "Downloaded — waiting for order"
+        : "Complete";
     case "failed":
       return "Failed";
     case "cancelled":
@@ -432,7 +713,7 @@ function stateLabel(job: JobSnapshot): string {
 
 function toneFor(job: JobSnapshot): "neutral" | "green" | "amber" | "red" | "blue" {
   if (job.waitingForDownloads) return "blue";
-  if (job.state === "complete") return "green";
+  if (job.state === "complete") return job.orderedByJobId ? "blue" : "green";
   if (job.state === "failed") return "red";
   if (job.state === "cancelled" || job.state === "interrupted") return "amber";
   if (job.state === "queued") return "neutral";
@@ -445,6 +726,7 @@ function DownloadRow({
   onToggle,
   expanded,
   onExpand,
+  onDelete,
   bridge,
 }: {
   job: JobSnapshot;
@@ -452,23 +734,28 @@ function DownloadRow({
   onToggle: () => void;
   expanded: boolean;
   onExpand: () => void;
+  onDelete?: () => void;
   bridge: VikingBridge | null;
 }) {
   const t = job.telemetry ?? null;
   const name = job.metadata?.name ?? job.source.value;
+  const selectable = !job.orderedByJobId;
   return (
     <div
-      onClick={onToggle}
-      className={`cursor-pointer rounded-md border px-2.5 py-2 transition-colors ${
-        checked
-          ? "border-blue-500 bg-blue-50/60 dark:border-blue-500 dark:bg-blue-950/20"
-          : "border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700"
+      onClick={selectable ? onToggle : undefined}
+      className={`rounded-md border px-2.5 py-2 transition-colors ${
+        checked && selectable
+          ? "cursor-pointer border-blue-500 bg-blue-50/60 dark:border-blue-500 dark:bg-blue-950/20"
+          : selectable
+            ? "cursor-pointer border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700"
+            : "border-zinc-200 dark:border-zinc-800"
       }`}
       data-testid={`download-${job.id}`}
     >
       <input
         type="checkbox"
-        checked={checked}
+        checked={checked && selectable}
+        disabled={!selectable}
         onChange={onToggle}
         aria-label={`Select ${name}`}
         className="sr-only"
@@ -486,8 +773,26 @@ function DownloadRow({
           {name}
         </button>
         <Badge tone={toneFor(job)}>{stateLabel(job)}</Badge>
+        {onDelete && selectable ? (
+          <button
+            type="button"
+            aria-label={`Delete ${name}`}
+            title="Delete this download"
+            className="shrink-0 rounded border border-red-300 px-1.5 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            data-testid={`delete-download-${job.id}`}
+          >
+            Delete
+          </button>
+        ) : null}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+        {job.orderedByJobId && job.state !== "complete" ? (
+          <span className="text-blue-600 dark:text-blue-400">In order</span>
+        ) : null}
         {job.selectedBytes != null ? <span>{formatBytes(job.selectedBytes)}</span> : null}
         {t ? (
           <>
@@ -520,14 +825,34 @@ function DownloadRow({
   );
 }
 
+const FRIEND_STATUS_LABELS: Record<string, string> = {
+  metadata: "Reading metadata",
+  queued: "Queued",
+  downloading: "Downloading",
+  waiting_for_peers: "Waiting for peers",
+  checking: "Checking",
+  moving: "Moving",
+  stopped: "Stopped",
+  completed: "Completed",
+  error: "Error",
+  unknown: "Unknown",
+};
+
 function FriendDownloadRow({
   item,
   onDismiss,
+  onDelete,
 }: {
   item: SentDirectJobStatus;
   onDismiss: () => void;
+  onDelete: () => void;
 }) {
-  const pct = item.progress?.progressPct ?? null;
+  const p = item.progress ?? null;
+  const pct = p?.progressPct ?? null;
+  const statusLabel = p?.status ? (FRIEND_STATUS_LABELS[p.status] ?? p.status) : null;
+  const completed =
+    item.state === "accepted" &&
+    (p?.status === "completed" || (pct ?? 0) >= 100);
   return (
     <div
       className="rounded-md border border-zinc-200 px-2.5 py-2 dark:border-zinc-800"
@@ -537,9 +862,40 @@ function FriendDownloadRow({
         <span className="min-w-0 flex-1 truncate font-mono text-zinc-600 dark:text-zinc-300" title={item.sourcePreview ?? undefined}>
           → {item.targetName}: {item.sourcePreview ?? "link"}
         </span>
-        <Badge tone={item.state === "accepted" ? "blue" : "neutral"}>
-          {item.state === "queued" ? "Waiting for friend" : "Downloading on friend's PC"}
+        {item.receivedAt ? (
+          <span
+            title={`Acknowledged by ${item.targetName}`}
+            className="shrink-0 rounded-full border border-emerald-500 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+            data-testid={`friend-received-${item.id}`}
+          >
+            Received ✓
+          </span>
+        ) : null}
+        <Badge
+          tone={
+            completed
+              ? "green"
+              : item.state === "accepted"
+                ? "blue"
+                : "neutral"
+          }
+        >
+          {completed
+            ? "Completed"
+            : item.state === "queued"
+              ? "Waiting for friend"
+              : "Downloading on friend's PC"}
         </Badge>
+        <button
+          type="button"
+          aria-label={`Delete ${item.targetName} download`}
+          title="Delete this sent link"
+          className="shrink-0 rounded border border-red-300 px-1.5 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+          onClick={onDelete}
+          data-testid={`delete-friend-download-${item.id}`}
+        >
+          Delete
+        </button>
         <button
           type="button"
           aria-label={`Dismiss ${item.targetName} download`}
@@ -556,9 +912,13 @@ function FriendDownloadRow({
           <ProgressBar pct={pct} label={`${item.targetName} download progress`} />
         </div>
       ) : null}
-      <div className="mt-1 flex gap-3 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+        {statusLabel ? <span>{statusLabel}</span> : null}
         {pct != null ? <span>{formatPercent(pct)}</span> : null}
-        {item.progress?.dlSpeedBps != null ? <span>{formatSpeed(item.progress.dlSpeedBps)}</span> : null}
+        {p?.dlSpeedBps != null ? <span>{formatSpeed(p.dlSpeedBps)}</span> : null}
+        {p?.etaSeconds != null ? <span>ETA {formatEta(p.etaSeconds)}</span> : null}
+        {p?.seeds != null ? <span>Seeds {p.seeds}</span> : null}
+        {p?.peers != null ? <span>Peers {p.peers}</span> : null}
         {item.selection?.length ? <span>{item.selection.length} files selected</span> : null}
       </div>
     </div>
@@ -572,6 +932,7 @@ function OrderRow({
   onExpand,
   bridge,
   onDismiss,
+  onDeleteLink,
   onCopy,
   onOpen,
 }: {
@@ -581,6 +942,7 @@ function OrderRow({
   onExpand: () => void;
   bridge: VikingBridge | null;
   onDismiss: () => void;
+  onDeleteLink: () => void;
   onCopy: (text: string) => Promise<void>;
   onOpen: (text: string) => Promise<void>;
 }) {
@@ -609,7 +971,7 @@ function OrderRow({
           onClick={onDismiss}
           data-testid={`dismiss-order-${job.id}`}
         >
-          Dismiss
+          {job.result?.url ? "Dismiss" : "Delete"}
         </Button>
       </div>
       <div className="mt-1 pl-0 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
@@ -661,6 +1023,14 @@ function OrderRow({
                 </Button>
               </>
             ) : null}
+            <Button
+              variant="ghost"
+              className="px-2 py-0.5 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+              onClick={onDeleteLink}
+              data-testid={`delete-order-link-${job.id}`}
+            >
+              Delete
+            </Button>
           </div>
         </div>
       ) : null}

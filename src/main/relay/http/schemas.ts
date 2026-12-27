@@ -80,12 +80,26 @@ export const historyQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).optional(),
 });
 
+/** Delete request for a download row: cleanup defaults true; false is dismiss-only. */
+export const discardJobSchema = z.strictObject({
+  cleanup: z.boolean().optional(),
+});
+
+/** Sender delete request: cleanup asks the receiver to remove its torrent/files. */
+export const directJobDeleteSchema = z.strictObject({
+  cleanup: z.boolean().optional(),
+});
+
 /** Receiver-reported download progress for one direct job. All fields optional; null clears. */
 export const directJobReportSchema = z.strictObject({
   progressPct: z.number().min(0).max(100).nullable().optional(),
   dlSpeedBps: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
   downloadedBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
   totalBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  status: z.string().trim().min(1).max(32).nullable().optional(),
+  seeds: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  peers: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  etaSeconds: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
 });
 
 export function formatIssues(error: z.ZodError): Array<{ path: string; message: string }> {

@@ -87,7 +87,10 @@ const clientBridge = {
     cleanup?: { deleteTorrent?: boolean; deleteFiles?: boolean; deleteZip?: boolean },
   ) => ipcRenderer.invoke(ClientIpc.createOrder, jobIds, cleanup),
   dismissJob: (jobId: string) => ipcRenderer.invoke(ClientIpc.dismissJob, jobId),
-  discardJob: (jobId: string) => ipcRenderer.invoke(ClientIpc.discardJob, jobId),
+  discardJob: (jobId: string, cleanup = true) =>
+    ipcRenderer.invoke(ClientIpc.discardJob, jobId, cleanup),
+  deleteJob: (jobId: string, cleanup = true) =>
+    ipcRenderer.invoke(ClientIpc.deleteJob, jobId, cleanup),
   getJob: (jobId: string) => ipcRenderer.invoke(ClientIpc.getJob, jobId),
   retryPackaging: (jobId: string) => ipcRenderer.invoke(ClientIpc.retryPackaging, jobId),
   retryUpload: (jobId: string) => ipcRenderer.invoke(ClientIpc.retryUpload, jobId),
@@ -107,6 +110,8 @@ const clientBridge = {
   directJobsSent: () => ipcRenderer.invoke(ClientIpc.directJobsSent),
   directJobStatus: (id: string) => ipcRenderer.invoke(ClientIpc.directJobStatus, id),
   dismissDirectJob: (id: string) => ipcRenderer.invoke(ClientIpc.directJobDismiss, id),
+  deleteSentDirectJob: (id: string, cleanup: boolean) =>
+    ipcRenderer.invoke(ClientIpc.directJobDelete, id, cleanup),
 
   readText: async (): Promise<string> => {
     try {
@@ -167,6 +172,8 @@ const serverBridge = {
   sendDirectJob: (source: string, targetClientId: string) =>
     ipcRenderer.invoke(ServerIpc.sendDirectJob, source, targetClientId),
   listDirectJobs: () => ipcRenderer.invoke(ServerIpc.listDirectJobs),
+  deleteDirectJob: (id: string, cleanup: boolean) =>
+    ipcRenderer.invoke(ServerIpc.deleteDirectJob, id, cleanup),
   resetProfile: () => ipcRenderer.invoke(ServerIpc.resetProfile),
 
   getActiveJob: () => ipcRenderer.invoke(ServerIpc.getActiveJob),
@@ -174,6 +181,8 @@ const serverBridge = {
   getArchivedHistory: (limit: number) => ipcRenderer.invoke(ServerIpc.getArchivedHistory, limit),
   setJobArchived: (jobId: string, archived: boolean) =>
     ipcRenderer.invoke(ServerIpc.setJobArchived, jobId, archived),
+  deleteHistoryEntry: (jobId: string, cleanup: boolean) =>
+    ipcRenderer.invoke(ServerIpc.deleteHistoryEntry, jobId, cleanup),
   copyText: (text: string) => ipcRenderer.invoke(ServerIpc.copyText, text),
   openExternal: (url: string) => ipcRenderer.invoke(ServerIpc.openExternal, url),
   dismissInterruptedJob: (jobId: string) =>

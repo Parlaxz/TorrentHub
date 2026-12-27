@@ -166,7 +166,9 @@ export class EngineJobService implements JobService {
 
   async listJobs(clientId?: string | null): Promise<PublicJobSnapshot[]> {
     const jobs = await this.engine.listJobs();
-    return jobs.filter((j) => isVisible(j, clientId)).map(toPublicJob);
+    return jobs
+      .filter((j) => isVisible(j, clientId) && j.historyDeleted !== true)
+      .map(toPublicJob);
   }
 
   async getJob(jobId: string, clientId?: string | null): Promise<PublicJobSnapshot | null> {
@@ -248,10 +250,27 @@ export class EngineJobService implements JobService {
     }
   }
 
-  async discardDownload(jobId: string, clientId?: string | null): Promise<PublicJobSnapshot> {
+  async discardDownload(
+    jobId: string,
+    clientId?: string | null,
+    cleanup = true,
+  ): Promise<PublicJobSnapshot> {
     await this.assertMutableBy(jobId, clientId);
     try {
-      return toPublicJob(await this.engine.discardDownload(jobId));
+      return toPublicJob(await this.engine.discardDownload(jobId, cleanup));
+    } catch (error) {
+      throw translate(error, jobId);
+    }
+  }
+
+  async deleteJob(
+    jobId: string,
+    clientId?: string | null,
+    cleanup = true,
+  ): Promise<PublicJobSnapshot> {
+    await this.assertMutableBy(jobId, clientId);
+    try {
+      return toPublicJob(await this.engine.deleteHistoryEntry(jobId, cleanup));
     } catch (error) {
       throw translate(error, jobId);
     }
@@ -291,6 +310,7 @@ export class EngineJobService implements JobService {
     const jobs = await this.engine.listJobs();
     return jobs
       .filter((j) => isVisible(j, clientId))
+      .filter((j) => j.historyDeleted !== true)
       .filter((j) => isTerminalJobState(j.state))
       .filter((j) => j.goal !== 'download')
       .filter((j) => !j.archived)

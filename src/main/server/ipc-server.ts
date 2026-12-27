@@ -21,6 +21,18 @@ export interface SentDirectJob {
   targetName: string;
   fromName?: string;
   state: string;
+  receivedAt?: string | null;
+  progress?: {
+    progressPct: number | null;
+    dlSpeedBps: number | null;
+    downloadedBytes: number | null;
+    totalBytes: number | null;
+    status?: string | null;
+    seeds?: number | null;
+    peers?: number | null;
+    etaSeconds?: number | null;
+    updatedAt: string;
+  } | null;
   createdAt: string;
 }
 
@@ -83,6 +95,9 @@ export function registerServerBridgeIpc(controller: ServerController): void {
     controller.sendDirectJob(String(source ?? ''), String(targetClientId ?? '')),
   )
   handle(ServerIpc.listDirectJobs, () => controller.listDirectJobs())
+  handle(ServerIpc.deleteDirectJob, (id: unknown, cleanup: unknown) =>
+    controller.deleteDirectJob(String(id ?? ''), cleanup !== false),
+  )
   handle(ServerIpc.getActiveJob, () => controller.getActiveJob())
   handle(ServerIpc.getHistory, (limit: unknown) => controller.getHistory(Number(limit) || 20))
   handle(ServerIpc.getArchivedHistory, (limit: unknown) =>
@@ -90,6 +105,9 @@ export function registerServerBridgeIpc(controller: ServerController): void {
   )
   handle(ServerIpc.setJobArchived, (jobId: unknown, archived: unknown) =>
     controller.setJobArchived(String(jobId ?? ''), Boolean(archived)),
+  )
+  handle(ServerIpc.deleteHistoryEntry, (jobId: unknown, cleanup: unknown) =>
+    controller.deleteHistoryEntry(String(jobId ?? ''), cleanup !== false),
   )
   handle(ServerIpc.copyText, (text: unknown) => {
     clipboard.writeText(String(text ?? ''))
@@ -196,7 +214,12 @@ export function registerClientBridgeIpc(client: ClientRelayService): void {
     ),
   )
   handle(ClientIpc.dismissJob, (jobId: unknown) => client.dismissJob(String(jobId)))
-  handle(ClientIpc.discardJob, (jobId: unknown) => client.discardJob(String(jobId)))
+  handle(ClientIpc.discardJob, (jobId: unknown, cleanup: unknown) =>
+    client.discardJob(String(jobId), cleanup !== false),
+  )
+  handle(ClientIpc.deleteJob, (jobId: unknown, cleanup: unknown) =>
+    client.deleteJob(String(jobId), cleanup !== false),
+  )
   handle(ClientIpc.getJob, (jobId: unknown) => client.getJob(String(jobId)))
   handle(ClientIpc.retryPackaging, (jobId: unknown) => client.retryPackaging(String(jobId)))
   handle(ClientIpc.retryUpload, (jobId: unknown) => client.retryUpload(String(jobId)))
@@ -229,6 +252,9 @@ export function registerClientBridgeIpc(client: ClientRelayService): void {
   )
   handle(ClientIpc.directJobDismiss, (id: unknown) =>
     client.dismissDirectJob(String(id ?? '')),
+  )
+  handle(ClientIpc.directJobDelete, (id: unknown, cleanup: unknown) =>
+    client.deleteSentDirectJob(String(id ?? ''), cleanup !== false),
   )
 }
 

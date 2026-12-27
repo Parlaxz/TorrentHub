@@ -17,7 +17,7 @@ declare global {
       openLogsFolder(): Promise<boolean>
       getDirectDownloadsState(): Promise<{
         settings: { autoAccept: boolean; qbitUrl: string; qbitKeySet: boolean; downloadDir: string | null }
-        queue: Array<{ id: string; source: string; sourceKind: string; state: string; error?: string | null; torrentHash?: string | null; progressPct?: number | null; dlSpeedBps?: number | null; downloadedBytes?: number | null; totalBytes?: number | null; progressAt?: string | null }>
+        queue: Array<{ id: string; source: string; sourceKind: string; state: string; error?: string | null; torrentHash?: string | null; progressPct?: number | null; dlSpeedBps?: number | null; downloadedBytes?: number | null; totalBytes?: number | null; status?: string | null; seeds?: number | null; peers?: number | null; etaSeconds?: number | null; progressAt?: string | null }>
       }>
       setDirectDownloadSettings(patch: { autoAccept?: boolean; qbitUrl?: string; qbitKey?: string; downloadDir?: string | null }): Promise<void>
       acceptDirectDownload(id: string): Promise<void>
@@ -35,6 +35,8 @@ declare global {
       confirmSelection(jobId: string, fileIndexes: number[], cleanup?: { deleteTorrent?: boolean; deleteFiles?: boolean; deleteZip?: boolean }): Promise<unknown>
       startJob(jobId: string): Promise<unknown>
       getJob(jobId: string): Promise<unknown>
+      discardJob(jobId: string, cleanup?: boolean): Promise<unknown>
+      deleteJob(jobId: string, cleanup?: boolean): Promise<unknown>
       retryPackaging(jobId: string): Promise<unknown>
       retryUpload(jobId: string): Promise<unknown>
       listHistory(): Promise<Array<Record<string, unknown>>>
@@ -46,6 +48,8 @@ declare global {
       friendsRemove(clientId: string): Promise<unknown>
       directJobsSent(): Promise<Array<Record<string, unknown>>>
       directJobStatus(id: string): Promise<Record<string, unknown>>
+      dismissDirectJob(id: string): Promise<unknown>
+      deleteSentDirectJob(id: string, cleanup: boolean): Promise<unknown>
       copyText(text: string): Promise<boolean>
       readText(): Promise<string>
     }
@@ -56,11 +60,13 @@ declare global {
       revokePairedClient(clientId: string): Promise<unknown>
       sendDirectJob(source: string, targetClientId: string): Promise<unknown>
       listDirectJobs(): Promise<Array<Record<string, unknown>>>
+      deleteDirectJob(id: string, cleanup: boolean): Promise<unknown>
       resetProfile(): Promise<unknown>
       getActiveJob(): Promise<unknown>
       getHistory(limit: number): Promise<Array<Record<string, unknown>>>
       getArchivedHistory(limit: number): Promise<Array<Record<string, unknown>>>
       setJobArchived(jobId: string, archived: boolean): Promise<unknown>
+      deleteHistoryEntry(jobId: string, cleanup: boolean): Promise<unknown>
       dismissInterruptedJob(jobId: string): Promise<unknown>
       cleanJobData(jobId: string): Promise<unknown>
       getSettings(): Promise<Record<string, unknown>>

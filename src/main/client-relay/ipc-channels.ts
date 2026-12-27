@@ -15,6 +15,7 @@ export const ClientIpc = {
   createOrder: 'client:createOrder',
   dismissJob: 'client:dismissJob',
   discardJob: 'client:discardJob',
+  deleteJob: 'client:deleteJob',
   getJob: 'client:getJob',
   retryPackaging: 'client:retryPackaging',
   retryUpload: 'client:retryUpload',
@@ -30,5 +31,6 @@ export const ClientIpc = {
   friendsRemove: 'client:friendsRemove',
   directJobsSent: 'client:directJobsSent',
   directJobStatus: 'client:directJobStatus',
-  directJobDismiss: 'client:directJobDismiss'
+  directJobDismiss: 'client:directJobDismiss',
+  directJobDelete: 'client:directJobDelete'
 } as const

@@ -1,4 +1,5 @@
-import { app, nativeTheme, powerMonitor, session, shell, BrowserWindow, Menu, Tray } from 'electron'
+import { app, nativeTheme, powerMonitor, session, shell, BrowserWindow, Menu, Notification, Tray } from 'electron'
+import { SLOW_SPEED_BPS, TransferAlerts, toastXml } from './transfer-alerts'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Logger } from 'pino'
@@ -175,6 +176,9 @@ function createTray(controller: ServerController | null): void {
 
 let settings: AppSettingsStore | null = null
 
+// Match electron-builder's appId so Windows delivers toasts for the installed app.
+if (process.platform === 'win32') app.setAppUserModelId('com.vikingrelay.app')
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -314,6 +318,41 @@ app.whenReady().then(() => {
       }
     })
     registerServerBridgeIpc(serverController)
+
+    if (process.platform === 'win32' && Notification.isSupported()) {
+      let scope = ''
+      let alerts = new TransferAlerts()
+      let polling = false
+      const currentScope = () => {
+        const s = settings!.get()
+        return s.mode === 'server' ? `server:${s.dataDir}` : s.mode === 'client' && s.clientServerHost ? `client:${s.clientServerHost}:${s.clientServerPort}` : ''
+      }
+      const tick = async () => {
+        if (polling || quitting) return
+        const key = currentScope()
+        if (scope !== key) { scope = key; alerts = new TransferAlerts() }
+        if (!key) return
+        polling = true
+        try {
+          const jobs = key.startsWith('server:') ? await serverController.jobsForAlerts() : await clientRelay.listJobs()
+          if (currentScope() !== key || quitting) return
+          for (const alert of alerts.observe(jobs)) {
+            if (key.startsWith('client:') && alert.kind === 'complete' && !jobs.some(j => j.id === alert.key && j.goal === 'order')) continue
+            if (alert.kind === 'slow') log.warn({ jobId: alert.key, speedBps: SLOW_SPEED_BPS }, 'torrent below speed threshold for 3 minutes')
+            const toast = new Notification({ toastXml: toastXml(alert) })
+            toast.on('click', () => { mainWindow?.show(); mainWindow?.focus() })
+            toast.on('failed', (_event, error) => log.warn({ error }, 'Windows notification failed'))
+            toast.show()
+          }
+        } catch (err) {
+          log.debug({ err }, 'transfer notifications unavailable')
+        } finally { polling = false }
+      }
+      void tick()
+      const timer = setInterval(() => void tick(), 5000)
+      timer.unref()
+      app.once('before-quit', () => clearInterval(timer))
+    }
 
     // Auto-start the relay when setup is already complete so paired clients
     // reconnect on their own after an app restart (incl. tray/hidden starts).

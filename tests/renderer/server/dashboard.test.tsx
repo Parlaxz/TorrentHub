@@ -218,6 +218,45 @@ describe("Settings secrets handling", () => {
   });
 });
 
+describe("History delete", () => {
+  const historyEntry: HistoryEntry = {
+    id: "job-del",
+    name: "Delete Me",
+    finalState: "complete",
+    url: "https://viking.example/f/abc",
+    directUrl: "https://viking.example/d/abc",
+    finishedAt: "2026-08-21T10:00:00Z",
+  };
+
+  it("confirms with a default-on cleanup toggle and can switch to dismiss-only", async () => {
+    const bridge = new MockServerBridge({ history: [historyEntry] });
+    const calls: Array<{ id: string; cleanup: boolean }> = [];
+    bridge.deleteHistoryEntry = async (id, cleanup) => {
+      calls.push({ id, cleanup });
+    };
+    renderDashboard(bridge);
+    const open = await screen.findByTestId("delete-history-job-del");
+    fireEvent.click(open);
+    const modal = await screen.findByRole("dialog", { name: "Delete transfer" });
+    const toggle = screen.getByTestId("delete-history-cleanup") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(modal.textContent).toContain("Delete Me");
+    expect(modal.textContent).toContain("Remove from qBittorrent");
+    fireEvent.click(screen.getByTestId("confirm-delete-history"));
+    await waitFor(() => expect(calls).toEqual([{ id: "job-del", cleanup: true }]));
+
+    fireEvent.click(await screen.findByTestId("delete-history-job-del"));
+    fireEvent.click(await screen.findByTestId("delete-history-cleanup"));
+    fireEvent.click(screen.getByTestId("confirm-delete-history"));
+    await waitFor(() =>
+      expect(calls).toEqual([
+        { id: "job-del", cleanup: true },
+        { id: "job-del", cleanup: false },
+      ]),
+    );
+  });
+});
+
 describe("Exit confirmation", () => {
   it("requires deliberate confirmation while a transfer is active", async () => {
     const bridge = new MockServerBridge({ job: downloadingJob() });

@@ -45,6 +45,9 @@ export interface RelayAppDeps {
     >;
     setState(id: string, state: "accepted" | "declined"): Promise<unknown>;
     dismissBySender?(id: string, clientId: string): Promise<unknown>;
+    deleteBySender?(id: string, clientId: string, cleanup: boolean): Promise<unknown>;
+    deletionsFor?(clientId: string): Promise<string[]>;
+    ackDeletion?(id: string, receiverClientId: string): Promise<unknown>;
     sentBy?(clientId: string): Promise<
       Array<{
         id: string;
@@ -54,6 +57,7 @@ export interface RelayAppDeps {
         targetName: string;
         fromClientId: string;
         state: string;
+        receivedAt?: string | null;
         progress?: DirectJobProgressView | null;
         createdAt: string;
         updatedAt: string;
@@ -67,10 +71,14 @@ export interface RelayAppDeps {
       fromClientId: string;
       fromName: string;
       state: string;
+      receivedAt?: string | null;
       progress?: DirectJobProgressView | null;
       createdAt: string;
       updatedAt: string;
     } | null>;
+    markReceived?(id: string, receiverClientId: string): Promise<
+      { receivedAt?: string | null } | null
+    >;
     reportProgress?(
       id: string,
       report: {
@@ -78,6 +86,10 @@ export interface RelayAppDeps {
         dlSpeedBps?: number | null;
         downloadedBytes?: number | null;
         totalBytes?: number | null;
+        status?: string | null;
+        seeds?: number | null;
+        peers?: number | null;
+        etaSeconds?: number | null;
       },
       reporterClientId: string,
     ): Promise<unknown>;
@@ -90,6 +102,10 @@ export interface DirectJobProgressView {
   dlSpeedBps: number | null;
   downloadedBytes: number | null;
   totalBytes: number | null;
+  status?: string | null;
+  seeds?: number | null;
+  peers?: number | null;
+  etaSeconds?: number | null;
   updatedAt: string;
 }
 

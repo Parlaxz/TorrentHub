@@ -14,6 +14,7 @@ export default defineConfig({
       'tests/auth/**',
       'tests/integration/**',
       'tests/jobs/**',
+      'tests/main/**',
       'tests/package/**',
       'tests/qbit/**',
       'tests/relay/**',

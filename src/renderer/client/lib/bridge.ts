@@ -69,12 +69,18 @@ export interface SentDirectJobStatus {
   /** File indexes the sender picked; null = whole torrent. */
   selection?: number[] | null;
   state: string;
+  /** Recipient acknowledgment timestamp; null until the friend's app acks. */
+  receivedAt?: string | null;
   /** Last receiver-reported progress; null until the first report lands. */
   progress: {
     progressPct: number | null;
     dlSpeedBps: number | null;
     downloadedBytes: number | null;
     totalBytes: number | null;
+    status?: string | null;
+    seeds?: number | null;
+    peers?: number | null;
+    etaSeconds?: number | null;
     updatedAt: string;
   } | null;
   createdAt: string;
@@ -127,8 +133,10 @@ export interface VikingBridge {
   ): Promise<{ id: string }>;
   /** Stop an active order and remove it from the list. */
   dismissJob(jobId: string): Promise<void>;
-  /** Delete a parked download and its files. */
-  discardJob(jobId: string): Promise<void>;
+  /** Delete a parked download. cleanup=false hides the row only (files stay). */
+  discardJob(jobId: string, cleanup?: boolean): Promise<void>;
+  /** Delete a finished order/link. cleanup=false hides it only (server files stay). */
+  deleteJob(jobId: string, cleanup?: boolean): Promise<void>;
 
   getJob(jobId: string): Promise<JobSnapshot>;
   retryPackaging(jobId: string): Promise<void>;
@@ -160,6 +168,8 @@ export interface VikingBridge {
   directJobStatus(id: string): Promise<SentDirectJobStatus>;
   /** Hide a sent link from this client's list; the friend's queue is untouched. */
   dismissDirectJob(id: string): Promise<void>;
+  /** Delete a sent link; cleanup=true asks the friend to remove its torrent/files. */
+  deleteSentDirectJob(id: string, cleanup: boolean): Promise<void>;
 }
 
 /**

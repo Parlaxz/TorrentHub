@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { HistoryEntry } from "../bridge/types";
 import { formatTimestamp } from "../domain/format";
-import { Card, CardTitle, StatusDot } from "../components/ui";
+import { Button, Card, CardTitle, Modal, StatusDot } from "../components/ui";
 
 const STATE_LABELS: Record<HistoryEntry["finalState"], string> = {
   complete: "Complete",
@@ -25,16 +25,36 @@ export function HistoryList({
   onCopy,
   onOpen,
   onArchive,
+  onDelete,
 }: {
   entries: HistoryEntry[];
   archived?: boolean;
   onCopy?: (text: string) => Promise<boolean>;
   onOpen?: (url: string) => Promise<void>;
   onArchive?: (jobId: string, archived: boolean) => Promise<void>;
+  onDelete?: (jobId: string, cleanup: boolean) => Promise<void>;
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [causeId, setCauseId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteEntry, setDeleteEntry] = useState<HistoryEntry | null>(null);
+  const [deleteCleanup, setDeleteCleanup] = useState(true);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const confirmDelete = async (): Promise<void> => {
+    if (!deleteEntry || !onDelete) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await onDelete(deleteEntry.id, deleteCleanup);
+      setDeleteEntry(null);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Could not delete that transfer.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
 
   if (entries.length === 0) {
     return (
@@ -134,6 +154,21 @@ export function HistoryList({
                   </>
                 ) : null}
 
+                {onDelete ? (
+                  <button
+                    type="button"
+                    className="rounded border border-red-300 px-2 py-0.5 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+                    onClick={() => {
+                      setDeleteCleanup(true);
+                      setDeleteError(null);
+                      setDeleteEntry(entry);
+                    }}
+                    data-testid={`delete-history-${entry.id}`}
+                  >
+                    Delete
+                  </button>
+                ) : null}
+
                 {hasCause ? (
                   <button
                     type="button"
@@ -190,6 +225,58 @@ export function HistoryList({
           );
         })}
       </ul>
+
+      <Modal
+        open={deleteEntry !== null}
+        onClose={() => {
+          if (!deleteBusy) setDeleteEntry(null);
+        }}
+        title="Delete transfer"
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+            Delete <span className="font-semibold">{deleteEntry?.name}</span> from history?
+          </p>
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={deleteCleanup}
+              onChange={(event) => setDeleteCleanup(event.target.checked)}
+              className="mt-0.5 h-4 w-4"
+              data-testid="delete-history-cleanup"
+            />
+            <span>
+              Remove from qBittorrent and delete downloaded local files
+              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                Off: hide this entry only — qBittorrent and downloaded files stay.
+              </span>
+            </span>
+          </label>
+          {deleteError ? (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              {deleteError}
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setDeleteEntry(null)}
+              disabled={deleteBusy}
+              data-testid="cancel-delete-history"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void confirmDelete()}
+              disabled={deleteBusy}
+              data-testid="confirm-delete-history"
+            >
+              {deleteBusy ? "Deleting…" : "Delete"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </Card>
   );
 }

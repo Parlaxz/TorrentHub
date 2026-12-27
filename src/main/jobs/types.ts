@@ -235,6 +235,9 @@ export interface JobRecord {
   /** Archived jobs are hidden from the default history view. */
   archived?: boolean;
 
+  /** User deleted this terminal job from the server history list. */
+  historyDeleted?: boolean;
+
   /** Engine session epoch that created/last touched this job. Used by the startup sweep. */
   sessionEpoch?: string | null;
 

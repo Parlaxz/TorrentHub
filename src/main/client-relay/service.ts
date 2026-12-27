@@ -64,12 +64,18 @@ export interface SentDirectJobStatus {
   /** File indexes the sender picked; null = whole torrent. */
   selection?: number[] | null
   state: string
+  /** Recipient acknowledgment timestamp; null until the friend's app acks. */
+  receivedAt?: string | null
   /** Last receiver-reported progress; null until the first report lands. */
   progress: {
     progressPct: number | null
     dlSpeedBps: number | null
     downloadedBytes: number | null
     totalBytes: number | null
+    status?: string | null
+    seeds?: number | null
+    peers?: number | null
+    etaSeconds?: number | null
     updatedAt: string
   } | null
   createdAt: string
@@ -286,8 +292,12 @@ export class ClientRelayService {
     await this.authed('POST', ApiRoutes.dismissJob(encodeURIComponent(jobId)))
   }
 
-  async discardJob(jobId: string): Promise<void> {
-    await this.authed('POST', ApiRoutes.discardJob(encodeURIComponent(jobId)))
+  async discardJob(jobId: string, cleanup = true): Promise<void> {
+    await this.authed('POST', ApiRoutes.discardJob(encodeURIComponent(jobId)), { cleanup })
+  }
+
+  async deleteJob(jobId: string, cleanup = true): Promise<void> {
+    await this.authed('POST', ApiRoutes.deleteJob(encodeURIComponent(jobId)), { cleanup })
   }
 
   async getJob(jobId: string): Promise<JobSnapshot> {
@@ -389,6 +399,15 @@ export class ClientRelayService {
   /** Hide a sent link from this client's list; the friend's queue is untouched. */
   async dismissDirectJob(id: string): Promise<void> {
     await this.authed('POST', ApiRoutes.directJobDismiss(encodeURIComponent(id)))
+  }
+
+  /**
+   * Delete a sent link from this client's list. cleanup=true asks the friend's
+   * app to remove its qBittorrent torrent and downloaded files; false is
+   * dismiss-only.
+   */
+  async deleteSentDirectJob(id: string, cleanup: boolean): Promise<void> {
+    await this.authed('POST', ApiRoutes.directJobDelete(encodeURIComponent(id)), { cleanup })
   }
 
   getFriends(): Friend[] {

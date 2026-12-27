@@ -113,6 +113,19 @@ export interface PairedClientInfo {
   createdAt: string;
 }
 
+/** Receiver-reported telemetry for a direct job ("friend mode"). */
+export interface SentDirectJobProgress {
+  progressPct: number | null;
+  dlSpeedBps: number | null;
+  downloadedBytes: number | null;
+  totalBytes: number | null;
+  status?: string | null;
+  seeds?: number | null;
+  peers?: number | null;
+  etaSeconds?: number | null;
+  updatedAt: string;
+}
+
 /** A download sent to a paired client ("friend mode"). */
 export interface SentDirectJob {
   id: string;
@@ -122,6 +135,10 @@ export interface SentDirectJob {
   /** Server user or another paired client (client-to-client sends). */
   fromName?: string;
   state: "queued" | "accepted" | "declined";
+  /** Recipient acknowledgment timestamp; null until the friend's app acks. */
+  receivedAt?: string | null;
+  progress?: SentDirectJobProgress | null;
+  selection?: number[] | null;
   createdAt: string;
 }
 
@@ -294,6 +311,8 @@ export interface VikingRelayServerBridge {
   /** Send a magnet/link to a paired client's local download queue. */
   sendDirectJob?(source: string, targetClientId: string): Promise<{ ok: boolean; id?: string; error?: string }>;
   listDirectJobs?(): Promise<SentDirectJob[]>;
+  /** Delete/hide a sent link; cleanup=true asks the friend to remove its torrent/files. */
+  deleteDirectJob?(id: string, cleanup: boolean): Promise<{ ok: boolean; error?: string }>;
   /**
    * Wipes the server profile (settings, secrets, pairings) and returns the
    * app to first-run onboarding. Destructive — UI must confirm first.
@@ -305,6 +324,8 @@ export interface VikingRelayServerBridge {
   getHistory(limit: number): Promise<HistoryEntry[]>;
   getArchivedHistory(limit: number): Promise<HistoryEntry[]>;
   setJobArchived?(jobId: string, archived: boolean): Promise<void>;
+  /** Remove a terminal history entry; cleanup=true also removes qBittorrent torrent/files. */
+  deleteHistoryEntry?(jobId: string, cleanup: boolean): Promise<void>;
   /** Copies text to the clipboard from the main process. */
   copyText?(text: string): Promise<boolean>;
   /** Opens an http(s) URL in the system browser. */

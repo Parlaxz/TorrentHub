@@ -5,7 +5,9 @@ import type { RelayAppDeps } from "./app.js";
 import { ServiceError } from "./errors.js";
 import {
   formatIssues,
+  directJobDeleteSchema,
   directJobReportSchema,
+  discardJobSchema,
   historyQuerySchema,
   idParamSchema,
   intakeCreateSchema,
@@ -163,7 +165,28 @@ export function registerRoutes(app: FastifyInstance, deps: RelayAppDeps): void {
 
     api.post("/jobs/:id/cancel", async (req) => jobs.cancelJob(requireId(req), req.client!.clientId));
     api.post("/jobs/:id/dismiss", async (req) => jobs.dismissJob(requireId(req), req.client!.clientId));
-    api.post("/jobs/:id/discard", async (req) => jobs.discardDownload(requireId(req), req.client!.clientId));
+    api.post("/jobs/:id/discard", async (req, reply) => {
+      const parsed = discardJobSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "validation_error", issues: formatIssues(parsed.error) });
+      }
+      return jobs.discardDownload(
+        requireId(req),
+        req.client!.clientId,
+        parsed.data.cleanup !== false,
+      );
+    });
+    api.post("/jobs/:id/delete", async (req, reply) => {
+      const parsed = discardJobSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "validation_error", issues: formatIssues(parsed.error) });
+      }
+      return jobs.deleteJob(
+        requireId(req),
+        req.client!.clientId,
+        parsed.data.cleanup !== false,
+      );
+    });
     api.post("/jobs/:id/retry-packaging", async (req) => jobs.retryPackaging(requireId(req), req.client!.clientId));
     api.post("/jobs/:id/retry-upload", async (req) => jobs.retryUpload(requireId(req), req.client!.clientId));
     api.post("/jobs/:id/recheck-storage", async (req) => jobs.recheckStorage(requireId(req), req.client!.clientId));
@@ -248,8 +271,12 @@ export function registerRoutes(app: FastifyInstance, deps: RelayAppDeps): void {
     });
 
     api.get("/direct-jobs", async (req) => {
-      if (!deps.directJobs) return { jobs: [] };
-      return { jobs: await deps.directJobs.queuedFor(req.client!.clientId) };
+      if (!deps.directJobs) return { jobs: [], deletions: [] };
+      const clientId = req.client!.clientId;
+      return {
+        jobs: await deps.directJobs.queuedFor(clientId),
+        deletions: (await deps.directJobs.deletionsFor?.(clientId)) ?? [],
+      };
     });
 
     // Static route first: Fastify prefers static over parametric, but keep
@@ -270,6 +297,7 @@ export function registerRoutes(app: FastifyInstance, deps: RelayAppDeps): void {
           sourcePreview: j.source.length > 80 ? `${j.source.slice(0, 80)}…` : j.source,
           selection: j.selection ?? null,
           state: j.state,
+          receivedAt: j.receivedAt ?? null,
           progress: j.progress ?? null,
           createdAt: j.createdAt,
           updatedAt: j.updatedAt,
@@ -292,6 +320,39 @@ export function registerRoutes(app: FastifyInstance, deps: RelayAppDeps): void {
     });
 
     /**
+     * Sender deletes a sent link. cleanup=false is dismiss-only (receiver
+     * untouched); cleanup=true asks the receiver to remove its torrent/files.
+     */
+    api.post("/direct-jobs/:id/delete", async (req, reply) => {
+      const id = requireId(req);
+      const parsed = directJobDeleteSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "validation_error", issues: formatIssues(parsed.error) });
+      }
+      if (!deps.directJobs?.deleteBySender) {
+        throw new ServiceError(404, "not_found", `no direct job ${id}`);
+      }
+      const job = await deps.directJobs.deleteBySender(
+        id,
+        req.client!.clientId,
+        parsed.data.cleanup === true,
+      );
+      if (!job) throw new ServiceError(404, "not_found", `no direct job ${id}`);
+      return { ok: true };
+    });
+
+    /** Receiver confirms its local cleanup for a sender-requested deletion. */
+    api.post("/direct-jobs/:id/deletion-ack", async (req) => {
+      const id = requireId(req);
+      if (!deps.directJobs?.ackDeletion) {
+        throw new ServiceError(404, "not_found", `no direct job ${id}`);
+      }
+      const job = await deps.directJobs.ackDeletion(id, req.client!.clientId);
+      if (!job) throw new ServiceError(404, "not_found", `no direct job ${id}`);
+      return { ok: true };
+    });
+
+    /**
      * Single direct-job status for one participant (sender OR receiver).
      * Anything else 404s — no cross-tenant oracle.
      */
@@ -308,10 +369,25 @@ export function registerRoutes(app: FastifyInstance, deps: RelayAppDeps): void {
         targetName: job.targetName,
         fromName: job.fromName,
         state: job.state,
+        receivedAt: job.receivedAt ?? null,
         progress: job.progress ?? null,
         createdAt: job.createdAt,
         updatedAt: job.updatedAt,
       };
+    });
+
+    /**
+     * Recipient acknowledgment (delivery receipt). ONLY the target client may
+     * ack; idempotent, so a retried ack keeps the first receivedAt timestamp.
+     */
+    api.post("/direct-jobs/:id/received", async (req) => {
+      const id = requireId(req);
+      if (!deps.directJobs?.markReceived) {
+        throw new ServiceError(404, "not_found", `no direct job ${id}`);
+      }
+      const job = await deps.directJobs.markReceived(id, req.client!.clientId);
+      if (!job) throw new ServiceError(404, "not_found", `no direct job ${id}`);
+      return { ok: true, receivedAt: job.receivedAt ?? null };
     });
 
     /**
